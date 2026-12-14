@@ -69,11 +69,16 @@ INPUT_IMAGE_EXTENSIONS = {**IMAGE_EXTENSIONS, "image/avif": "avif"}
 INPUT_IMAGE_MIME_BY_SUFFIX = {f".{suffix}": mime for mime, suffix in INPUT_IMAGE_EXTENSIONS.items()}
 INPUT_IMAGE_MIME_BY_SUFFIX[".jpeg"] = "image/jpeg"
 IMAGE_REQUEST = re.compile(
-    r"描いて|描け|画像生成|イラスト生成|"
-    r"(?:画像|イラスト|絵|写真|ロゴ|ポストカード|スクショ).{0,24}"
-    r"(?:生成|作って|作成|作れ|撮って|撮影|送って|送れ|見せて|貼って|ちょうだい|ください|欲しい|ほしい)|"
-    r"\b(?:generate|create|draw|make|design|send|show)\b.{0,50}\b(?:image|picture|photo|illustration|logo|artwork)\b",
-    re.IGNORECASE | re.DOTALL,
+    r"描(?:いて(?:ください|ほしい|くれる|もらえる|よ|ね)?|け)(?=$|[\s。！？!?、])|"
+    r"(?:画像|イラスト|絵|写真|ロゴ|ポストカード|スクショ)[ \t]*(?:を|が)?[ \t、]*"
+    r"(?:(?:もう)?[一二三四五六七八九十\d]+枚[ \t]*|新しく[ \t]*)?"
+    r"(?:生成(?:して|し直して|(?=$|[。！!]))|作(?:って|成して|れ)|撮(?:って|影して)|"
+    r"送って|送れ|見せて|貼って|ちょうだい|ください|欲しい|ほしい|お願い)|"
+    r"\b(?:generate|create|draw|make|design|send|show|edit)\s+(?:me\s+)?"
+    r"(?:(?:an?|the|this|that|another|your)\s+)?"
+    r"(?:(?!(?:of|for|about|in|on|with|from|using|what|how)\b)[\w-]+\s+){0,3}"
+    r"(?:image|picture|photo|illustration|logo|artwork)\b",
+    re.IGNORECASE,
 )
 REACTIONS = ("👍", "❤️", "😂", "🎉", "😮", "👀", "🙌")
 REACTION_LINE = re.compile(r"^[ \t]*\[\[reaction:([^\]\r\n]+)\]\][ \t]*$", re.MULTILINE)
@@ -587,12 +592,12 @@ class MuseBot(discord.Client):
         self, prompt: str, *, byte_limit: int, allow_reaction: bool = False,
         reply_context: str = "", input_images: tuple[FilePayload, ...] = (),
     ) -> MuseAnswer:
+        expect_image = bool(IMAGE_REQUEST.search(prompt))
         if not prompt.strip():
             if not input_images:
                 return MuseAnswer("Muse に送る文章か画像を投稿してください。")
             prompt = "添付画像を見て、内容に合った一言を返してください。"
 
-        expect_image = bool(IMAGE_REQUEST.search(prompt))
         if allow_reaction:
             emojis = " ".join(REACTIONS)
             context = f"返信先の MuseBot の発言（会話の背景）\n{reply_context}\n\n" if reply_context else ""
