@@ -20,7 +20,11 @@ if errorlevel 1 (
     if errorlevel 1 goto :setup_failed
 )
 
-"%VENV_PYTHON%" musebot.py run
+if /i "%~1"=="send-image" (
+    "%VENV_PYTHON%" musebot.py send-image "%~2"
+) else (
+    "%VENV_PYTHON%" musebot.py run
+)
 set "BOT_EXIT_CODE=%ERRORLEVEL%"
 popd
 if "%BOT_EXIT_CODE%"=="0" exit /b 0

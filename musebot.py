@@ -37,15 +37,18 @@ MUSE_STREAMING = '[data-hatch-markdown-streaming="true"]'
 MUSE_DONE = '[data-hatch-markdown-streaming="false"], [data-hatch-plain-text="true"]'
 INPUT_TIMEOUT_MS = 12_000
 REPLY_TIMEOUT_SECONDS = 180
+IMAGE_REPLY_TIMEOUT_SECONDS = 300
 IMAGE_UPLOAD_BUDGET = 24 * 1024**2
 IMAGE_EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}
 IMAGE_REQUEST = re.compile(
     r"描いて|描け|画像生成|イラスト生成|"
-    r"(?:画像|イラスト|絵|写真|ロゴ|ポストカード).{0,24}(?:生成|作って|作成|作れ)|"
-    r"\b(?:generate|create|draw|make|design)\b.{0,50}\b(?:image|picture|illustration|logo|artwork)\b",
+    r"(?:画像|イラスト|絵|写真|ロゴ|ポストカード|スクショ).{0,24}"
+    r"(?:生成|作って|作成|作れ|撮って|撮影|送って|送れ|見せて|貼って|ちょうだい|ください|欲しい|ほしい)|"
+    r"\b(?:generate|create|draw|make|design|send|show)\b.{0,50}\b(?:image|picture|photo|illustration|logo|artwork)\b",
     re.IGNORECASE | re.DOTALL,
 )
 REACTIONS = ("👍", "❤️", "😂", "🎉", "😮", "👀", "🙌")
+REACTION_LINE = re.compile(r"^[ \t]*\[\[reaction:([^\]\r\n]+)\]\][ \t]*$", re.MULTILINE)
 
 
 def required(name: str) -> str:
@@ -108,13 +111,13 @@ class MuseAnswer:
 
 
 def extract_reaction(text: str) -> tuple[str, str | None]:
-    body, _, last_line = text.rstrip().rpartition("\n")
-    line = last_line.strip()
-    if line.startswith("[[reaction:") and line.endswith("]]"):
-        emoji = line[len("[[reaction:"):-2].strip()
-        if emoji in REACTIONS:
-            return body.rstrip(), emoji
-    return text, None
+    markers = REACTION_LINE.findall(text)
+    if not markers:
+        return text, None
+    body = REACTION_LINE.sub("", text).strip()
+    if not body and len(markers) == 1 and markers[0].strip() in REACTIONS:
+        return "", markers[0].strip()
+    return body, None
 
 
 def discord_payload(text: str, images: tuple[tuple[str, bytes], ...]) -> tuple[str | None, list[discord.File]]:
@@ -214,6 +217,21 @@ class MuseChat:
                 remaining_bytes -= len(data)
         return tuple(attachments)
 
+    async def image_message(self, message_id: str, *, byte_limit: int) -> tuple[tuple[str, bytes], ...]:
+        if not re.fullmatch(r"[A-Za-z0-9:_-]{1,128}", message_id):
+            raise MuseError("Muse の data-message-id を指定してください。")
+        message = self.page.locator(f"{MUSE_ASSISTANT_MESSAGE}[data-message-id={json.dumps(message_id)}]")
+        images = message.locator(MUSE_IMAGE)
+        print("Chromium で対象の Muse チャットを開き、指定した画像までスクロールしてください。", flush=True)
+        try:
+            await images.first.wait_for(state="visible", timeout=120_000)
+        except BrowserTimeout:
+            raise MuseError("指定された画像が見つかりません。Muse のチャットとメッセージ ID を確認してください。") from None
+        attachments = await self.read_images(images, byte_limit)
+        if not attachments:
+            raise MuseError("指定された画像のファイルを取得できませんでした。")
+        return attachments
+
     async def ask(self, prompt: str, *, expect_image: bool = False, byte_limit: int = 8 * 1024**2) -> MuseAnswer:
         if self.pending_done is not None:
             if not await self.pending_done.is_visible():
@@ -273,16 +291,16 @@ class MuseChat:
             images = self.page.locator(MUSE_ASSISTANT_MESSAGE).and_(following).locator(MUSE_IMAGE)
             print("Muse のチャットに投稿が表示されました。", flush=True)
 
-        print("Muse の応答を待っています。", flush=True)
         completion = self.pending_done
         image_requested = expect_image and images is not None
+        print("Muse の生成画像を待っています。" if image_requested else "Muse の応答を待っています。", flush=True)
         if images is not None:
             first_image = images.first
             completion = first_image if image_requested else completion.or_(first_image).first
 
         image_timed_out = False
         try:
-            async with asyncio.timeout(REPLY_TIMEOUT_SECONDS):
+            async with asyncio.timeout(IMAGE_REPLY_TIMEOUT_SECONDS if image_requested else REPLY_TIMEOUT_SECONDS):
                 await completion.wait_for(state="visible", timeout=0)
         except TimeoutError:
             if not image_requested or not await self.pending_done.is_visible():
@@ -300,6 +318,8 @@ class MuseChat:
         image_count = await images.count() if images is not None else 0
         attachments = await self.read_images(images, byte_limit) if image_count else ()
         self.pending_done = None
+        if attachments:
+            print(f"Muse の画像を {len(attachments)} 枚取得しました。", flush=True)
         if image_timed_out:
             text = f"{text}\n\nMuse の生成画像が時間内に表示されませんでした。".strip()
         elif image_count > len(attachments):
@@ -379,7 +399,7 @@ class MuseBot(discord.Client):
             content, files = discord_payload(text, answer.images)
             if content or files:
                 await message.channel.send(content, files=files, allowed_mentions=self.allowed_mentions)
-            if emoji:
+            if emoji and not files:
                 try:
                     await message.add_reaction(emoji)
                 except discord.HTTPException:
@@ -395,8 +415,9 @@ class MuseBot(discord.Client):
             prompt = (
                 "次は Discord チャンネルの投稿です。同じチャンネルで自然に会話する文体で応答してください。"
                 "宛名やメンションは付けないでください。"
-                f"投稿にリアクションを付けるのが自然な場合だけ、回答の最後の独立した行に [[reaction:👍]] の形式で"
-                f"絵文字を1個指定してください。使える絵文字は {emojis} です。\n\n"
+                "了解や共感など、相槌だけで会話が成立する場合はリアクション1個で返し、"
+                f"[[reaction:👍]] のように絵文字を指定した行だけを出力してください。使える絵文字は {emojis} です。"
+                "質問や依頼など、文章や画像で応答する場合はリアクションの記法を付けずに応答してください。\n\n"
                 f"Discord の投稿\n{prompt}"
             )
 
@@ -424,9 +445,9 @@ class MuseBot(discord.Client):
             )
 
 
-async def run(mode: str, prompt: str | None) -> None:
+async def run(mode: str, prompt: str | None, message_id: str | None = None) -> None:
     settings = MuseSettings.from_env() if mode != "login" else None
-    if mode == "run":
+    if mode in {"run", "send-image"}:
         token = required("DISCORD_TOKEN")
         guild_id = discord_id("DISCORD_GUILD_ID")
         channel_id = discord_id("DISCORD_CHANNEL_ID")
@@ -446,7 +467,21 @@ async def run(mode: str, prompt: str | None) -> None:
                 return
 
             chat = MuseChat(page, settings)
-            await chat.open(wait_for_login=mode == "run")
+            await chat.open(wait_for_login=mode in {"run", "send-image"})
+            if mode == "send-image":
+                if message_id is None:
+                    raise ValueError("Muse の data-message-id を指定してください。")
+                async with discord.Client(intents=discord.Intents.none(), allowed_mentions=discord.AllowedMentions.none()) as client:
+                    await client.login(token)
+                    guild = await client.fetch_guild(guild_id)
+                    channel = await guild.fetch_channel(channel_id)
+                    if not isinstance(channel, discord.abc.Messageable):
+                        raise ValueError("DISCORD_CHANNEL_ID にメッセージを投稿できるチャンネルを指定してください。")
+                    attachments = await chat.image_message(message_id, byte_limit=guild.filesize_limit)
+                    _, files = discord_payload("", attachments)
+                    sent = await channel.send(files=files)
+                    print(f"Discord に画像を投稿しました。 {sent.jump_url}", flush=True)
+                return
             if mode == "check":
                 answer = await chat.ask(prompt, expect_image=bool(IMAGE_REQUEST.search(prompt)))
                 if answer.text:
@@ -466,12 +501,14 @@ def main() -> None:
     commands = parser.add_subparsers(dest="mode", required=True)
     commands.add_parser("login", help="Chromium を開いて Muse へログインする")
     commands.add_parser("run", help="Discord ボットを起動する")
+    send_image = commands.add_parser("send-image", help="既存の Muse 画像を Discord に投稿する")
+    send_image.add_argument("message_id", help="画像を含む Muse の data-message-id")
     check = commands.add_parser("check", help="Discord を使わず Muse に質問する")
     check.add_argument("prompt")
     args = parser.parse_args()
     load_dotenv(PROJECT_DIR / ".env")
     try:
-        asyncio.run(run(args.mode, getattr(args, "prompt", None)))
+        asyncio.run(run(args.mode, getattr(args, "prompt", None), getattr(args, "message_id", None)))
     except discord.PrivilegedIntentsRequired:
         parser.exit(1, "Discord Developer Portal の Bot タブで Message Content Intent を有効にしてください。\n")
     except (ValueError, MuseError, BrowserError, discord.DiscordException) as error:
