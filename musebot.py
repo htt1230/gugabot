@@ -2,6 +2,7 @@ import argparse
 import asyncio
 from dataclasses import dataclass
 import io
+import json
 import os
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -11,6 +12,7 @@ from discord import app_commands
 from dotenv import load_dotenv
 from playwright.async_api import (
     Error as BrowserError,
+    Locator,
     Page,
     TimeoutError as BrowserTimeout,
     async_playwright,
@@ -20,6 +22,12 @@ from playwright.async_api import (
 PROJECT_DIR = Path(__file__).resolve().parent
 PROFILE_DIR = PROJECT_DIR / ".muse-profile"
 MUSE_HOME = "https://muse.ai/"
+MUSE_INPUT = "[data-hatch-composer-input-row] textarea"
+MUSE_MESSAGE = "[data-message-item][data-message-id]"
+MUSE_BODY = "[data-hatch-assistant-message-body]"
+MUSE_REPLY = f'{MUSE_MESSAGE}[data-message-role="assistant"]:has({MUSE_BODY})'
+MUSE_STREAMING = '[data-hatch-markdown-streaming="true"]'
+MUSE_DONE = '[data-hatch-markdown-streaming="false"], [data-hatch-plain-text="true"]'
 REPLY_TIMEOUT_SECONDS = 180
 
 
@@ -54,13 +62,21 @@ class MuseSettings:
             parsed.hostname == "muse.ai" or (parsed.hostname or "").endswith(".muse.ai")
         ):
             raise ValueError("MUSE_URL に muse.ai の HTTPS チャット URL を設定してください。")
+        reply = os.getenv("MUSE_REPLY_SELECTOR", "").strip() or MUSE_REPLY
+        done = os.getenv("MUSE_DONE_SELECTOR", "").strip()
+        body = os.getenv("MUSE_BODY_SELECTOR", "").strip()
+        if reply == MUSE_REPLY:
+            done = done or MUSE_DONE
+            body = body or MUSE_BODY
+        elif not done:
+            done = required("MUSE_DONE_SELECTOR")
         return cls(
             url=url,
-            input_selector=required("MUSE_INPUT_SELECTOR"),
-            reply_selector=required("MUSE_REPLY_SELECTOR"),
-            done_selector=required("MUSE_DONE_SELECTOR"),
+            input_selector=os.getenv("MUSE_INPUT_SELECTOR", "").strip() or MUSE_INPUT,
+            reply_selector=reply,
+            done_selector=done,
             send_selector=os.getenv("MUSE_SEND_SELECTOR", "").strip(),
-            body_selector=os.getenv("MUSE_BODY_SELECTOR", "").strip(),
+            body_selector=body,
         )
 
 
@@ -73,7 +89,7 @@ class MuseChat:
         self.page = page
         self.settings = settings
         self.lock = asyncio.Lock()
-        self.pending_reply: int | None = None
+        self.pending_done: Locator | None = None
 
     async def open(self) -> None:
         await self.page.goto(self.settings.url, wait_until="domcontentloaded")
@@ -87,30 +103,43 @@ class MuseChat:
     async def ask(self, prompt: str) -> str:
         settings = self.settings
         replies = self.page.locator(settings.reply_selector)
-        if self.pending_reply is not None:
-            previous_done = replies.nth(self.pending_reply).locator(settings.done_selector)
-            if not await previous_done.is_visible():
+        if self.pending_done is not None:
+            if not await self.pending_done.is_visible():
                 raise MuseError("前回の送信結果を Muse の画面で確認してください。")
-            self.pending_reply = None
+            self.pending_done = None
 
         composer = self.page.locator(settings.input_selector)
         await composer.fill(prompt)
-        self.pending_reply = await replies.count()
+        if settings.reply_selector == MUSE_REPLY:
+            messages = self.page.locator(MUSE_MESSAGE)
+            if await messages.count():
+                previous_id = await messages.last.get_attribute("data-message-id")
+                previous = self.page.locator(f"[data-message-id={json.dumps(previous_id)}]")
+                reply = replies.and_(previous.locator("xpath=following::*")).first
+            else:
+                reply = replies.first
+        else:
+            reply = replies.nth(await replies.count())
+
+        completed_reply = reply
+        if settings.done_selector == MUSE_DONE:
+            completed_reply = reply.filter(has_not=self.page.locator(MUSE_STREAMING))
+        self.pending_done = completed_reply.locator(settings.done_selector).first
+
         if settings.send_selector:
             await self.page.locator(settings.send_selector).click()
         else:
             await composer.press("Enter")
 
-        reply = replies.nth(self.pending_reply)
         try:
             async with asyncio.timeout(REPLY_TIMEOUT_SECONDS):
-                await reply.locator(settings.done_selector).wait_for(state="visible", timeout=0)
+                await self.pending_done.wait_for(state="visible", timeout=0)
                 body = reply.locator(settings.body_selector) if settings.body_selector else reply
                 answer = (await body.inner_text()).strip()
         except TimeoutError:
             raise MuseError("Muse の応答完了を確認できませんでした。Muse の画面を確認してください。") from None
 
-        self.pending_reply = None
+        self.pending_done = None
         if not answer:
             raise MuseError("Muse の応答本文を取得できませんでした。応答本文の設定を確認してください。")
         return answer

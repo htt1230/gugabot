@@ -49,15 +49,15 @@ python musebot.py login
 
 開いた Chromium の画面で Meta アカウントにログインし、チャット画面まで進みます。チャットの URL を `.env` の `MUSE_URL` に設定します。ログイン状態はこのプロジェクト専用の `.muse-profile/` に保存されます。実際の画面で要素を確認したら、Chromium を終了します。
 
-チャット画面の要素を右クリックして **検証** を開くと、Playwright 用の CSS セレクターを決められます。セレクターの値に空白や `#` が含まれる場合は `.env` で引用符で囲みます。 [Playwright のセレクターガイド](https://playwright.dev/python/docs/locators)
+Muse のチャット画面用のセレクターは組み込み済みです。`.env` の `MUSE_*_SELECTOR` は空欄のまま起動できます。画面構造が変わって個別の指定が必要な場合は、チャット画面の要素を右クリックして **検証** を開きます。空白や `#` を含む値は `.env` で引用符で囲みます。 [Playwright のセレクターガイド](https://playwright.dev/python/docs/locators)
 
 | 設定 | 対象 |
 | --- | --- |
 | `MUSE_INPUT_SELECTOR` | チャット入力欄。`textarea` または `contenteditable` 要素そのものを指定します。 |
 | `MUSE_SEND_SELECTOR` | 送信ボタン。空欄の場合は入力欄で Enter を押します。 |
 | `MUSE_REPLY_SELECTOR` | Muse が送った各応答の外枠。ユーザーの発言や入力中のインジケーターを含めず、古い応答から新しい応答の順にマッチするようにします。 |
-| `MUSE_DONE_SELECTOR` | 個別の応答内で、生成完了後に初めて表示される要素。生成中と完了後を見比べて指定します。 |
-| `MUSE_BODY_SELECTOR` | 個別の応答内の本文。空欄の場合は応答の外枠から表示テキストを取得します。 |
+| `MUSE_DONE_SELECTOR` | 個別の応答の生成完了を示す要素。独自の `MUSE_REPLY_SELECTOR` を使用する場合は、こちらも指定します。 |
+| `MUSE_BODY_SELECTOR` | 個別の応答内の本文。独自の `MUSE_REPLY_SELECTOR` を指定してこちらを空欄にした場合は、応答の外枠から表示テキストを取得します。 |
 
 同じ Muse チャットに別の端末やウィンドウから同時に送信すると、どの応答がボットへの返信か判別できなくなります。既存の会話を残したい場合は、Muse のサイドチャットをボット用に用意できます。 [Meta の Muse 利用ガイド](https://www.meta.com/help/superintelligence/1331373868832401/)
 
