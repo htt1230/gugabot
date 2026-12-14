@@ -1,6 +1,6 @@
 # MuseBot
 
-指定した Discord チャンネルに誰かがメッセージを投稿すると、本文を Chromium 上の Meta Muse に送り、その投稿への返信としてチャンネルに表示します。設定したユーザーは `/muse` から自分だけに見える応答も受け取れます。応答が長い場合は、全文を `muse.txt` で返します。
+指定した Discord チャンネルに誰かがメッセージを投稿すると、本文を Chromium 上の Meta Muse に送り、その投稿への返信としてチャンネルに表示します。登録したサーバーでは、スラッシュコマンドを使える全員が `/muse` から自分だけに見える応答も受け取れます。応答が長い場合は、全文を `muse.txt` で返します。
 
 ## セットアップ
 
@@ -39,7 +39,7 @@ test -e .env || (umask 077 && cp .env.example .env)
 1. Discord Developer Portal でアプリを作成し、**Bot** タブで発行したトークンを `.env` の `DISCORD_TOKEN` に設定します。
 2. **Bot → Privileged Gateway Intents** の **Message Content Intent** をオンにして保存します。通常のメッセージ本文を受け取るために必要です。 [Discord の Gateway ガイド](https://docs.discord.com/developers/events/gateway#message-content-intent)
 3. **Installation** で **Guild Install** の `bot` と `applications.commands` を有効にして、対象サーバーへアプリをインストールします。**Interactions Endpoint URL** は空欄にします。返信先のチャンネルでは、ボットに **チャンネルを見る**、**メッセージを送信**、**メッセージ履歴を読む**、**ファイルを添付** の権限を付けます。 [Discord のセットアップガイド](https://docs.discord.com/developers/quick-start/getting-started) [返信の権限](https://docs.discord.com/developers/resources/message#create-message)
-4. Discord の **ユーザー設定 → 詳細設定 → 開発者モード** をオンにします。右クリックでコピーしたサーバー、返信先チャンネル、自分のユーザーの ID を、それぞれ `DISCORD_GUILD_ID`、`DISCORD_CHANNEL_ID`、`DISCORD_USER_ID` に設定します。ユーザー ID は `/muse` を実行できる人を指定します。通常の投稿への返信は、指定チャンネルに書き込める全員が使えます。
+4. Discord の **ユーザー設定 → 詳細設定 → 開発者モード** をオンにします。右クリックでコピーしたサーバーと返信先チャンネルの ID を、それぞれ `DISCORD_GUILD_ID` と `DISCORD_CHANNEL_ID` に設定します。通常の投稿への返信は、指定チャンネルに書き込める全員が使えます。
 
 ### Muse
 

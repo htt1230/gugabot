@@ -146,7 +146,7 @@ class MuseChat:
 
 
 class MuseBot(discord.Client):
-    def __init__(self, chat: MuseChat, guild_id: int, channel_id: int, user_id: int):
+    def __init__(self, chat: MuseChat, guild_id: int, channel_id: int):
         intents = discord.Intents.none()
         intents.guilds = True
         intents.guild_messages = True
@@ -155,7 +155,6 @@ class MuseBot(discord.Client):
         self.chat = chat
         self.guild = discord.Object(id=guild_id)
         self.channel_id = channel_id
-        self.user_id = user_id
         self.tree = app_commands.CommandTree(self)
         self.tree.command(name="muse", description="Muse に質問する", guild=self.guild)(self.muse)
 
@@ -193,9 +192,6 @@ class MuseBot(discord.Client):
 
     @app_commands.describe(prompt="Muse に送るメッセージ")
     async def muse(self, interaction: discord.Interaction, prompt: app_commands.Range[str, 1, 4000]) -> None:
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message("このコマンドは設定されたユーザー専用です。", ephemeral=True)
-            return
         if self.chat.lock.locked():
             await interaction.response.send_message("Muse が応答中です。完了後に送信してください。", ephemeral=True)
             return
@@ -214,7 +210,6 @@ async def run(mode: str, prompt: str | None) -> None:
         token = required("DISCORD_TOKEN")
         guild_id = discord_id("DISCORD_GUILD_ID")
         channel_id = discord_id("DISCORD_CHANNEL_ID")
-        user_id = discord_id("DISCORD_USER_ID")
 
     PROFILE_DIR.mkdir(mode=0o700, exist_ok=True)
     async with async_playwright() as playwright:
@@ -236,7 +231,7 @@ async def run(mode: str, prompt: str | None) -> None:
                 print(await chat.ask(prompt))
                 return
 
-            async with MuseBot(chat, guild_id, channel_id, user_id) as bot:
+            async with MuseBot(chat, guild_id, channel_id) as bot:
                 await bot.start(token)
         finally:
             await context.close()
