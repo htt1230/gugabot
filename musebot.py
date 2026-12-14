@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import base64
+from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass
 import io
@@ -38,6 +39,26 @@ MUSE_DONE = '[data-hatch-markdown-streaming="false"], [data-hatch-plain-text="tr
 INPUT_TIMEOUT_MS = 12_000
 REPLY_TIMEOUT_SECONDS = 180
 IMAGE_REPLY_TIMEOUT_SECONDS = 300
+IMAGE_UNAVAILABLE = re.compile(r"\[\[image:unavailable\]\]\s*\Z")
+IMAGE_DECLINED = re.compile(
+    r"(?:画像|イラスト|写真|リクエスト|依頼).{0,38}"
+    r"(?:生成|作成|作ること|描くこと|対応|提供|お手伝い|お応え|お答え)(?:は|が|することは|することが)?"
+    r"(?:できません|出来ません|できない|できかねます|できなかった|に失敗)"
+    r"|(?:画像|イラスト|写真).{0,38}(?:作れません|作れない|描けません|描けない)"
+    r"|(?:cannot|can['’]t|unable to|won['’]t|could not|couldn['’]t).{0,26}"
+    r"(?:generate|create|make|draw|provide).{0,38}(?:image|picture|illustration|photo)"
+    r"|(?:cannot|can['’]t|unable to) (?:help with|fulfill) (?:that|this|your) request"
+    r"|(?:画像|イラスト).{0,16}(?:生成|作成).{0,14}(?:エラーが発生|失敗しました)"
+    r"|(?:その内容|この内容|それ)(?:は|には).{0,18}(?:できません|できない|手伝えません|対応しかねます)",
+    re.IGNORECASE,
+)
+ALTERNATE_IMAGE = re.compile(
+    r"(?:代わりに|かわりに).{0,45}(?:画像|イラスト|写真).{0,25}"
+    r"(?:(?:生成|作成)(?:します|しています)|作ります|描きます|作るね|描くね)"
+    r"|(?:instead|alternatively).{0,40}"
+    r"(?:I['’]ll|I will|I['’]m going to) (?:generate|create|draw|make)",
+    re.IGNORECASE,
+)
 IMAGE_UPLOAD_BUDGET = 24 * 1024**2
 IMAGE_EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}
 IMAGE_REQUEST = re.compile(
@@ -134,6 +155,7 @@ class MuseChat:
         self.settings = settings
         self.lock = asyncio.Lock()
         self.pending_done: Locator | None = None
+        self.abandoned_image_turns: deque[str] = deque(maxlen=32)
 
     async def open(self, *, wait_for_login: bool = False) -> None:
         await self.page.goto(self.settings.url, wait_until="domcontentloaded")
@@ -166,6 +188,27 @@ class MuseChat:
         if self.settings.done_selector == MUSE_DONE:
             reply = reply.filter(has_not=self.page.locator(MUSE_STREAMING))
         return reply.locator(self.settings.done_selector).first
+
+    async def completed_text(self, reply: Locator) -> str:
+        if not await self.completion_marker(reply).is_visible():
+            return ""
+        selector = self.settings.body_selector
+        body = reply.locator(selector) if selector else reply
+        return (await body.inner_text(timeout=INPUT_TIMEOUT_MS)).strip()
+
+    async def wait_for_image_or_decline(self, images: Locator, reply: Locator) -> str | None:
+        while not await images.first.is_visible():
+            text = await self.completed_text(reply)
+            if IMAGE_UNAVAILABLE.search(text) or (IMAGE_DECLINED.search(text) and not ALTERNATE_IMAGE.search(text)):
+                return IMAGE_UNAVAILABLE.sub("", text).strip() or "Muse はこの画像を生成できませんでした。"
+            await asyncio.sleep(0.3)
+        return None
+
+    async def remember_abandoned_image_turns(self, rows: Locator) -> None:
+        turns = await rows.evaluate_all(
+            "rows => [...new Set(rows.map(row => row.getAttribute('data-message-turn-id')))].filter(Boolean)"
+        )
+        self.abandoned_image_turns.extend(turn for turn in turns if turn not in self.abandoned_image_turns)
 
     async def read_images(self, images: Locator, byte_limit: int) -> tuple[tuple[str, bytes], ...]:
         attachments = []
@@ -239,6 +282,12 @@ class MuseChat:
             self.pending_done = None
 
         settings = self.settings
+        if expect_image and settings.reply_selector == MUSE_REPLY:
+            prompt = (
+                f"{prompt}\n\n画像を出力せず、生成不可・拒否・失敗でこの応答を終える場合だけ、"
+                "理由を説明したうえで最後の行に [[image:unavailable]] と書いてください。"
+                "画像を生成中、または別の画像を添付する場合はこの記号を付けないでください。"
+            )
         print("Muse のチャット入力を準備しています。", flush=True)
         composer = self.page.locator(settings.input_selector)
         if settings.input_selector == MUSE_INPUT:
@@ -249,9 +298,15 @@ class MuseChat:
             raise MuseError("Muse の入力欄を操作できませんでした。開いているタブでチャットが使えるか確認してください。") from None
 
         replies = self.page.locator(settings.reply_selector)
+        current_replies = replies
+        assistant_rows = self.page.locator(MUSE_ASSISTANT_MESSAGE)
         images = None
         submitted = None
         if settings.reply_selector == MUSE_REPLY:
+            if self.abandoned_image_turns:
+                exclusions = "".join(f":not([data-message-turn-id={json.dumps(turn)}])" for turn in self.abandoned_image_turns)
+                assistant_rows = assistant_rows.and_(self.page.locator(exclusions))
+                replies = replies.and_(assistant_rows)
             messages = self.page.locator(MUSE_MESSAGE)
             submitted = self.page.locator(MUSE_USER_MESSAGE)
             if await messages.count():
@@ -280,41 +335,57 @@ class MuseChat:
             try:
                 await submitted.wait_for(state="attached", timeout=INPUT_TIMEOUT_MS)
             except BrowserTimeout:
-                if settings.input_selector == MUSE_INPUT:
+                if expect_image:
+                    self.pending_done = None
+                elif settings.input_selector == MUSE_INPUT:
                     with suppress(BrowserTimeout):
                         if await composer.input_value(timeout=1_000) == prompt:
                             self.pending_done = None
                 raise MuseError("Muse のチャットに投稿が表示されませんでした。ブラウザーで送信結果を確認してください。") from None
             following = submitted.locator("xpath=following::*")
-            reply = replies.and_(following).first
+            current_replies = replies.and_(following)
+            reply = current_replies.first
             self.pending_done = self.completion_marker(reply)
-            images = self.page.locator(MUSE_ASSISTANT_MESSAGE).and_(following).locator(MUSE_IMAGE)
+            assistant_rows = assistant_rows.and_(following)
+            images = assistant_rows.locator(MUSE_IMAGE)
             print("Muse のチャットに投稿が表示されました。", flush=True)
 
         completion = self.pending_done
         image_requested = expect_image and images is not None
         print("Muse の生成画像を待っています。" if image_requested else "Muse の応答を待っています。", flush=True)
         if images is not None:
-            first_image = images.first
-            completion = first_image if image_requested else completion.or_(first_image).first
+            completion = completion.or_(images.first).first
 
         image_timed_out = False
         try:
             async with asyncio.timeout(IMAGE_REPLY_TIMEOUT_SECONDS if image_requested else REPLY_TIMEOUT_SECONDS):
-                await completion.wait_for(state="visible", timeout=0)
-        except TimeoutError:
-            if not image_requested or not await self.pending_done.is_visible():
                 if image_requested:
-                    raise MuseError("Muse の生成画像が時間内に表示されませんでした。") from None
+                    finished = current_replies.filter(has=self.page.locator(settings.done_selector))
+                    if settings.done_selector == MUSE_DONE:
+                        finished = finished.filter(has_not=self.page.locator(MUSE_STREAMING))
+                    reply = finished.last
+                    declined = await self.wait_for_image_or_decline(images, reply)
+                    if declined is not None:
+                        with suppress(BrowserError):
+                            await self.remember_abandoned_image_turns(assistant_rows)
+                        print("Muse が画像を生成できないと返答したため、画像待ちを終了します。", flush=True)
+                        return MuseAnswer(declined)
+                else:
+                    await completion.wait_for(state="visible", timeout=0)
+        except TimeoutError:
+            if image_requested:
+                with suppress(BrowserError):
+                    await self.remember_abandoned_image_turns(assistant_rows)
+                image_timed_out = True
+            else:
                 if await reply.count():
                     raise MuseError("Muse の応答が表示されましたが、生成完了を確認できませんでした。") from None
                 raise MuseError("Muse の応答が画面に表示されませんでした。") from None
-            image_timed_out = True
+        finally:
+            if image_requested:
+                self.pending_done = None
 
-        text = ""
-        if await self.pending_done.is_visible():
-            body = reply.locator(settings.body_selector) if settings.body_selector else reply
-            text = (await body.inner_text(timeout=INPUT_TIMEOUT_MS)).strip()
+        text = IMAGE_UNAVAILABLE.sub("", await self.completed_text(reply)).strip()
         image_count = await images.count() if images is not None else 0
         attachments = await self.read_images(images, byte_limit) if image_count else ()
         self.pending_done = None
