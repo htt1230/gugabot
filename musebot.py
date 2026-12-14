@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+from contextlib import suppress
 from dataclasses import dataclass
 import io
 import json
@@ -23,11 +24,14 @@ PROJECT_DIR = Path(__file__).resolve().parent
 PROFILE_DIR = PROJECT_DIR / ".muse-profile"
 MUSE_HOME = "https://muse.ai/"
 MUSE_INPUT = "[data-hatch-composer-input-row] textarea"
+MUSE_READY = '[data-hatch-shell-hydration-state="hydrated"] [data-hatch-shell-content-state="ready"]'
 MUSE_MESSAGE = "[data-message-item][data-message-id]"
+MUSE_USER_MESSAGE = f'{MUSE_MESSAGE}[data-message-role="user"]'
 MUSE_BODY = "[data-hatch-assistant-message-body]"
 MUSE_REPLY = f'{MUSE_MESSAGE}[data-message-role="assistant"]:has({MUSE_BODY})'
 MUSE_STREAMING = '[data-hatch-markdown-streaming="true"]'
 MUSE_DONE = '[data-hatch-markdown-streaming="false"], [data-hatch-plain-text="true"]'
+INPUT_TIMEOUT_MS = 12_000
 REPLY_TIMEOUT_SECONDS = 180
 
 
@@ -114,48 +118,89 @@ class MuseChat:
                 "チャット画面が開くことを確認してください。"
             ) from None
 
+    def following_message(self, message_id: str) -> Locator:
+        message = self.page.locator(f"[data-message-id={json.dumps(message_id)}]")
+        return message.locator("xpath=following::*")
+
+    def completion_marker(self, reply: Locator) -> Locator:
+        if self.settings.done_selector == MUSE_DONE:
+            reply = reply.filter(has_not=self.page.locator(MUSE_STREAMING))
+        return reply.locator(self.settings.done_selector).first
+
     async def ask(self, prompt: str) -> str:
-        settings = self.settings
-        replies = self.page.locator(settings.reply_selector)
         if self.pending_done is not None:
             if not await self.pending_done.is_visible():
                 raise MuseError("前回の送信結果を Muse の画面で確認してください。")
             self.pending_done = None
 
+        settings = self.settings
+        print("Muse のチャット入力を準備しています。", flush=True)
         composer = self.page.locator(settings.input_selector)
-        await composer.fill(prompt)
+        if settings.input_selector == MUSE_INPUT:
+            composer = self.page.locator(f"{MUSE_READY} {MUSE_INPUT}")
+        try:
+            await composer.fill(prompt, timeout=INPUT_TIMEOUT_MS)
+        except BrowserTimeout:
+            raise MuseError("Muse の入力欄を操作できませんでした。開いているタブでチャットが使えるか確認してください。") from None
+
+        replies = self.page.locator(settings.reply_selector)
+        submitted = None
         if settings.reply_selector == MUSE_REPLY:
             messages = self.page.locator(MUSE_MESSAGE)
+            submitted = self.page.locator(MUSE_USER_MESSAGE)
             if await messages.count():
-                previous_id = await messages.last.get_attribute("data-message-id")
-                previous = self.page.locator(f"[data-message-id={json.dumps(previous_id)}]")
-                reply = replies.and_(previous.locator("xpath=following::*")).first
-            else:
-                reply = replies.first
+                previous_id = await messages.last.get_attribute("data-message-id", timeout=INPUT_TIMEOUT_MS)
+                if previous_id:
+                    following = self.following_message(previous_id)
+                    replies = replies.and_(following)
+                    submitted = submitted.and_(following)
+            reply = replies.first
+            submitted = submitted.first
         else:
             reply = replies.nth(await replies.count())
 
-        completed_reply = reply
-        if settings.done_selector == MUSE_DONE:
-            completed_reply = reply.filter(has_not=self.page.locator(MUSE_STREAMING))
-        self.pending_done = completed_reply.locator(settings.done_selector).first
+        self.pending_done = self.completion_marker(reply)
+        print("Muse の送信操作を実行しています。", flush=True)
+        try:
+            if settings.send_selector:
+                await self.page.locator(settings.send_selector).click(timeout=INPUT_TIMEOUT_MS)
+            else:
+                await composer.press("Enter", timeout=INPUT_TIMEOUT_MS)
+        except BrowserTimeout:
+            self.pending_done = None
+            raise MuseError("Muse の送信操作がタイムアウトしました。チャット画面を確認してください。") from None
 
-        if settings.send_selector:
-            await self.page.locator(settings.send_selector).click()
-        else:
-            await composer.press("Enter")
+        if submitted is not None:
+            try:
+                await submitted.wait_for(state="attached", timeout=INPUT_TIMEOUT_MS)
+            except BrowserTimeout:
+                if settings.input_selector == MUSE_INPUT:
+                    with suppress(BrowserTimeout):
+                        if await composer.input_value(timeout=1_000) == prompt:
+                            self.pending_done = None
+                raise MuseError("Muse のチャットに投稿が表示されませんでした。ブラウザーで送信結果を確認してください。") from None
+            reply = replies.and_(submitted.locator("xpath=following::*")).first
+            self.pending_done = self.completion_marker(reply)
+            print("Muse のチャットに投稿が表示されました。", flush=True)
 
+        failure = "Muse の応答が画面に表示されませんでした。"
+        print("Muse の応答を待っています。", flush=True)
         try:
             async with asyncio.timeout(REPLY_TIMEOUT_SECONDS):
+                await reply.wait_for(state="attached", timeout=0)
+                failure = "Muse の応答が表示されましたが、生成完了を確認できませんでした。"
+                print("Muse の応答を検出しました。生成完了を待っています。", flush=True)
                 await self.pending_done.wait_for(state="visible", timeout=0)
                 body = reply.locator(settings.body_selector) if settings.body_selector else reply
-                answer = (await body.inner_text()).strip()
+                failure = "Muse の応答本文を取得できませんでした。"
+                answer = (await body.inner_text(timeout=0)).strip()
         except TimeoutError:
-            raise MuseError("Muse の応答完了を確認できませんでした。Muse の画面を確認してください。") from None
+            raise MuseError(failure) from None
 
         self.pending_done = None
         if not answer:
             raise MuseError("Muse の応答本文を取得できませんでした。応答本文の設定を確認してください。")
+        print("Muse の応答を取得しました。", flush=True)
         return answer
 
 
@@ -233,6 +278,7 @@ class MuseBot(discord.Client):
         try:
             answer = await self.chat.ask(prompt)
         except MuseError as error:
+            print(str(error), flush=True)
             return str(error), []
         except BrowserError:
             return "Chromium で操作できませんでした。Muse の画面とセレクター設定を確認してください。", []
@@ -266,7 +312,7 @@ async def run(mode: str, prompt: str | None) -> None:
     PROFILE_DIR.mkdir(mode=0o700, exist_ok=True)
     async with async_playwright() as playwright:
         context = await playwright.chromium.launch_persistent_context(
-            PROFILE_DIR, headless=False, chromium_sandbox=True
+            PROFILE_DIR, headless=False, chromium_sandbox=True, no_viewport=True
         )
         try:
             page = context.pages[0] if context.pages else await context.new_page()
