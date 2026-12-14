@@ -1,6 +1,6 @@
 # MuseBot
 
-指定した Discord チャンネルに誰かがメッセージを投稿すると、本文を Chromium 上の Meta Muse に送り、その投稿への返信としてチャンネルに表示します。登録したサーバーでは、スラッシュコマンドを使える全員が `/muse` から自分だけに見える応答も受け取れます。応答が長い場合は、全文を `muse.txt` で返します。
+指定した Discord チャンネルに誰かがメッセージを投稿すると、本文を Chromium 上の Meta Muse に送り、応答をボット自身の新規メッセージとして同じチャンネルに投稿します。Muse が生成した画像はファイルとして添付し、Muse が絵文字を選んだ場合は元の投稿にリアクションを付けます。登録したサーバーでは、スラッシュコマンドを使える全員が `/muse` から自分だけに見える応答も受け取れます。応答が長い場合は、全文を `muse.txt` で返します。
 
 ## セットアップ
 
@@ -38,7 +38,7 @@ test -e .env || (umask 077 && cp .env.example .env)
 
 1. Discord Developer Portal でアプリを作成し、**Bot** タブで発行したトークンを `.env` の `DISCORD_TOKEN` に設定します。
 2. **Bot → Privileged Gateway Intents** の **Message Content Intent** をオンにして保存します。通常のメッセージ本文を受け取るために必要です。 [Discord の Gateway ガイド](https://docs.discord.com/developers/events/gateway#message-content-intent)
-3. **Installation** で **Guild Install** の `bot` と `applications.commands` を有効にして、対象サーバーへアプリをインストールします。**Interactions Endpoint URL** は空欄にします。返信先のチャンネルでは、ボットに **チャンネルを見る**、**メッセージを送信**、**メッセージ履歴を読む**、**ファイルを添付** の権限を付けます。 [Discord のセットアップガイド](https://docs.discord.com/developers/quick-start/getting-started) [返信の権限](https://docs.discord.com/developers/resources/message#create-message)
+3. **Installation** で **Guild Install** の `bot` と `applications.commands` を有効にして、対象サーバーへアプリをインストールします。**Interactions Endpoint URL** は空欄にします。対象チャンネルでは、ボットに **チャンネルを見る**、**メッセージを送信**、**ファイルを添付**、**メッセージ履歴を読む**、**リアクションを追加** の権限を付けます。 [Discord のセットアップガイド](https://docs.discord.com/developers/quick-start/getting-started) [リアクションの権限](https://docs.discord.com/developers/resources/message#create-reaction)
 4. Discord の **ユーザー設定 → 詳細設定 → 開発者モード** をオンにします。右クリックでコピーしたサーバーと返信先チャンネルの ID を、それぞれ `DISCORD_GUILD_ID` と `DISCORD_CHANNEL_ID` に設定します。通常の投稿への返信は、指定チャンネルに書き込める全員が使えます。
 
 起動時に Discord の `50001 Missing Access` が出る場合は、`DISCORD_GUILD_ID` が招待先のサーバー ID か確認します。Developer Portal で `DISCORD_TOKEN` を発行したアプリの **Installation** を開き、招待リンクからそのサーバーにボットを追加します。 `/muse` の登録が拒否されても、通常投稿を受け取るための接続を続け、サーバーやチャンネルが見えない場合は起動画面に表示します。 [Discord のエラーコード](https://docs.discord.com/developers/topics/opcodes-and-status-codes#json-json-error-codes) [サーバーへの追加方法](https://docs.discord.com/developers/quick-start/getting-started#install-to-server)
@@ -76,6 +76,6 @@ python musebot.py check "接続できました、とだけ返してください�
 python musebot.py run
 ```
 
-指定チャンネルにテキストを投稿すると、ボットがその投稿に返信します。複数の投稿は順番に処理します。添付だけの投稿には、本文の入力を案内します。投稿者全員の本文は同じ Muse チャットに送られます。
+指定チャンネルにテキストを投稿すると、ボットが同じチャンネルに応答を投稿します。「猫のイラストを生成して」のような依頼では、チャット内に生成画像が表示されるまで待って添付します。Muse 画面の標準セレクターを使用します。複数の投稿は順番に処理します。添付だけの投稿には、本文の入力を案内します。投稿者全員の本文は同じ Muse チャットに送られます。
 
 起動画面には Muse の入力準備、送信操作、投稿の表示、応答の取得が順に表示されます。止まった場合は、Chromium を最大化して入力欄と投稿を確認します。ボットの処理中は、同じチャットに手動で送信せず、処理が終わってから手動の短いメッセージで動作を確認してください。ログインの有効期限が切れた場合は、ボットを再起動して Chromium でログインし直します。
