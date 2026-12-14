@@ -1,10 +1,30 @@
 # MuseBot
 
-Discord の `/muse` で受け取った質問を Chromium 上の Meta Muse に送り、応答を元のチャンネルで質問者だけに表示します。指定した Discord ユーザー 1 人が使う構成です。Muse の応答が長い場合は、全文を `muse.txt` で返します。
+指定した Discord チャンネルに誰かがメッセージを投稿すると、本文を Chromium 上の Meta Muse に送り、その投稿への返信としてチャンネルに表示します。設定したユーザーは `/muse` から自分だけに見える応答も受け取れます。応答が長い場合は、全文を `muse.txt` で返します。
 
 ## セットアップ
 
 Python 3.11 以降と、Chromium のウィンドウを開けるデスクトップ環境を使います。
+
+### Windows のコマンドプロンプト（cmd.exe）
+
+ZIP を使う場合は、先に展開してください。`requirements.txt` と `musebot.py` があるフォルダーに移動してから実行します。下の `cd` は、ユーザーフォルダーの直下に `musebot` フォルダーを置いた場合の例です。
+
+```bat
+cd /d "%USERPROFILE%\musebot"
+dir requirements.txt musebot.py
+python -m venv .venv
+.venv\Scripts\activate.bat
+python -m pip install -r requirements.txt
+python -m playwright install chromium
+if not exist .env copy .env.example .env
+```
+
+以降の `python` コマンドは、プロンプトの先頭に `(.venv)` が表示されている同じウィンドウで実行します。新しいコマンドプロンプトを開いた場合は、プロジェクトフォルダーに移動して `.venv\Scripts\activate.bat` を実行します。
+
+### macOS / Linux
+
+`requirements.txt` と `musebot.py` があるフォルダーで実行します。
 
 ```sh
 python3 -m venv .venv
@@ -17,8 +37,9 @@ test -e .env || (umask 077 && cp .env.example .env)
 ### Discord
 
 1. Discord Developer Portal でアプリを作成し、**Bot** タブで発行したトークンを `.env` の `DISCORD_TOKEN` に設定します。
-2. **Installation** で **Guild Install** の `bot` と `applications.commands` を有効にして、対象サーバーへアプリをインストールします。**Interactions Endpoint URL** は空欄にします。スラッシュコマンドを Gateway 経由で受け取るので、Message Content Intent の設定は不要です。 [Discord のセットアップガイド](https://docs.discord.com/developers/quick-start/getting-started)
-3. Discord の **ユーザー設定 → 詳細設定 → 開発者モード** をオンにし、右クリックでコピーしたサーバー、チャンネル、自分のユーザーの ID を、それぞれ `DISCORD_GUILD_ID`、`DISCORD_CHANNEL_ID`、`DISCORD_USER_ID` に設定します。
+2. **Bot → Privileged Gateway Intents** の **Message Content Intent** をオンにして保存します。通常のメッセージ本文を受け取るために必要です。 [Discord の Gateway ガイド](https://docs.discord.com/developers/events/gateway#message-content-intent)
+3. **Installation** で **Guild Install** の `bot` と `applications.commands` を有効にして、対象サーバーへアプリをインストールします。**Interactions Endpoint URL** は空欄にします。返信先のチャンネルでは、ボットに **チャンネルを見る**、**メッセージを送信**、**メッセージ履歴を読む**、**ファイルを添付** の権限を付けます。 [Discord のセットアップガイド](https://docs.discord.com/developers/quick-start/getting-started) [返信の権限](https://docs.discord.com/developers/resources/message#create-message)
+4. Discord の **ユーザー設定 → 詳細設定 → 開発者モード** をオンにします。右クリックでコピーしたサーバー、返信先チャンネル、自分のユーザーの ID を、それぞれ `DISCORD_GUILD_ID`、`DISCORD_CHANNEL_ID`、`DISCORD_USER_ID` に設定します。ユーザー ID は `/muse` を実行できる人を指定します。通常の投稿への返信は、指定チャンネルに書き込める全員が使えます。
 
 ### Muse
 
@@ -44,9 +65,11 @@ python musebot.py login
 
 まず Discord を介さず、Muse への送信と応答の取得を確認します。
 
-```sh
-python musebot.py check '「接続できました」とだけ返してください。'
+```text
+python musebot.py check "接続できました、とだけ返してください。"
 python musebot.py run
 ```
 
-指定チャンネルで `/muse` を選び、`prompt` に質問を入力します。応答を待つ間は次の質問を受け付けません。応答完了が時間内に確認できない場合は Chromium で送信結果を確認してください。ログインの有効期限が切れた場合は、ボットを停止してから `python musebot.py login` をやり直します。
+指定チャンネルにテキストを投稿すると、ボットがその投稿に返信します。複数の投稿は順番に処理します。添付だけの投稿には、本文の入力を案内します。投稿者全員の本文は同じ Muse チャットに送られます。
+
+応答完了が時間内に確認できない場合は Chromium で送信結果を確認してください。ログインの有効期限が切れた場合は、ボットを停止してから `python musebot.py login` をやり直します。

@@ -118,7 +118,11 @@ class MuseChat:
 
 class MuseBot(discord.Client):
     def __init__(self, chat: MuseChat, guild_id: int, channel_id: int, user_id: int):
-        super().__init__(intents=discord.Intents.none(), allowed_mentions=discord.AllowedMentions.none())
+        intents = discord.Intents.none()
+        intents.guilds = True
+        intents.guild_messages = True
+        intents.message_content = True
+        super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none())
         self.chat = chat
         self.guild = discord.Object(id=guild_id)
         self.channel_id = channel_id
@@ -130,15 +134,38 @@ class MuseBot(discord.Client):
         await self.tree.sync(guild=self.guild)
 
     async def on_ready(self) -> None:
-        print("Discord に接続しました。指定チャンネルで /muse を使えます。", flush=True)
+        print("Discord に接続しました。設定したチャンネルの新規投稿に返信します。", flush=True)
+
+    async def on_message(self, message: discord.Message) -> None:
+        if message.guild is None or message.guild.id != self.guild.id or message.channel.id != self.channel_id:
+            return
+        if message.author.bot or message.webhook_id is not None or message.is_system():
+            return
+
+        async with self.chat.lock:
+            content, files = await self.muse_reply(message.content)
+            await message.reply(content, files=files, mention_author=False)
+
+    async def muse_reply(self, prompt: str) -> tuple[str, list[discord.File]]:
+        if not prompt.strip():
+            return "Muse に送るテキストを入力してください。", []
+
+        try:
+            answer = await self.chat.ask(prompt)
+        except MuseError as error:
+            return str(error), []
+        except BrowserError:
+            return "Chromium で操作できませんでした。Muse の画面とセレクター設定を確認してください。", []
+
+        if len(answer.encode("utf-16-le")) <= 4000:
+            return answer, []
+        attachment = discord.File(io.BytesIO(answer.encode("utf-8")), filename="muse.txt")
+        return "Muse の応答を添付しました。", [attachment]
 
     @app_commands.describe(prompt="Muse に送るメッセージ")
     async def muse(self, interaction: discord.Interaction, prompt: app_commands.Range[str, 1, 4000]) -> None:
-        if interaction.channel_id != self.channel_id or interaction.user.id != self.user_id:
-            await interaction.response.send_message("指定されたユーザーとチャンネルで使えます。", ephemeral=True)
-            return
-        if not prompt.strip():
-            await interaction.response.send_message("質問を入力してください。", ephemeral=True)
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("このコマンドは設定されたユーザー専用です。", ephemeral=True)
             return
         if self.chat.lock.locked():
             await interaction.response.send_message("Muse が応答中です。完了後に送信してください。", ephemeral=True)
@@ -146,22 +173,10 @@ class MuseBot(discord.Client):
 
         async with self.chat.lock:
             await interaction.response.defer(ephemeral=True, thinking=True)
-            try:
-                answer = await self.chat.ask(prompt)
-            except MuseError as error:
-                await interaction.edit_original_response(content=str(error))
-                return
-            except BrowserError:
-                await interaction.edit_original_response(
-                    content="Chromium で操作できませんでした。Muse の画面とセレクター設定を確認してください。"
-                )
-                return
-
-            if len(answer.encode("utf-16-le")) <= 4000:
-                await interaction.edit_original_response(content=answer, allowed_mentions=self.allowed_mentions)
-            else:
-                attachment = discord.File(io.BytesIO(answer.encode("utf-8")), filename="muse.txt")
-                await interaction.edit_original_response(content="Muse の応答を添付しました。", attachments=[attachment])
+            content, files = await self.muse_reply(prompt)
+            await interaction.edit_original_response(
+                content=content, attachments=files, allowed_mentions=self.allowed_mentions
+            )
 
 
 async def run(mode: str, prompt: str | None) -> None:
@@ -209,6 +224,8 @@ def main() -> None:
     load_dotenv(PROJECT_DIR / ".env")
     try:
         asyncio.run(run(args.mode, getattr(args, "prompt", None)))
+    except discord.PrivilegedIntentsRequired:
+        parser.exit(1, "Discord Developer Portal の Bot タブで Message Content Intent を有効にしてください。\n")
     except (ValueError, MuseError, BrowserError, discord.DiscordException) as error:
         parser.exit(1, f"{error}\n")
     except KeyboardInterrupt:
