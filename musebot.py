@@ -91,13 +91,27 @@ class MuseChat:
         self.lock = asyncio.Lock()
         self.pending_done: Locator | None = None
 
-    async def open(self) -> None:
+    async def open(self, *, wait_for_login: bool = False) -> None:
         await self.page.goto(self.settings.url, wait_until="domcontentloaded")
+        composer = self.page.locator(self.settings.input_selector)
+        if wait_for_login:
+            try:
+                await composer.wait_for(state="visible", timeout=3_000)
+            except BrowserTimeout:
+                print(
+                    "Chromium を開いたまま、Muse にログインして同じタブでチャット画面を開いてください。"
+                    "入力欄が表示されると Discord ボットが起動します。",
+                    flush=True,
+                )
+                await composer.wait_for(state="visible", timeout=0)
+            return
+
         try:
-            await self.page.locator(self.settings.input_selector).wait_for(state="visible")
+            await composer.wait_for(state="visible")
         except BrowserTimeout:
             raise MuseError(
-                "Muse の入力欄が見つかりません。ログイン状態と入力欄の設定を確認してください。"
+                "Muse の入力欄が見つかりません。python musebot.py login でログインし、"
+                "チャット画面が開くことを確認してください。"
             ) from None
 
     async def ask(self, prompt: str) -> str:
@@ -226,7 +240,7 @@ async def run(mode: str, prompt: str | None) -> None:
                 return
 
             chat = MuseChat(page, settings)
-            await chat.open()
+            await chat.open(wait_for_login=mode == "run")
             if mode == "check":
                 print(await chat.ask(prompt))
                 return
