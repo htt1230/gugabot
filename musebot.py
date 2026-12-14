@@ -173,9 +173,47 @@ class MuseBot(discord.Client):
         self.tree.command(name="muse", description="Muse に質問する", guild=self.guild)(self.muse)
 
     async def setup_hook(self) -> None:
-        await self.tree.sync(guild=self.guild)
+        try:
+            await self.tree.sync(guild=self.guild)
+        except discord.Forbidden as error:
+            if error.code != 50001:
+                raise
+            print(
+                f"Discord がサーバー {self.guild.id} への /muse の登録を拒否しました（50001）。"
+                "DISCORD_GUILD_ID と、ボットをサーバーに追加したアプリのインストール設定を確認してください。"
+                "通常投稿を受け取るための接続は続けます。",
+                flush=True,
+            )
 
     async def on_ready(self) -> None:
+        guild = self.get_guild(self.guild.id)
+        if guild is None:
+            print(
+                f"Discord には接続できましたが、ボットはサーバー {self.guild.id} を参照できません。"
+                "DISCORD_GUILD_ID を確認し、DISCORD_TOKEN を発行したアプリをそのサーバーに追加してください。",
+                flush=True,
+            )
+            return
+
+        channel = guild.get_channel_or_thread(self.channel_id)
+        if channel is None:
+            print(
+                f"サーバー {guild.id} でチャンネル {self.channel_id} が見つかりません。"
+                "DISCORD_CHANNEL_ID とボットの『チャンネルを見る』権限を確認してください。",
+                flush=True,
+            )
+            return
+
+        permissions = channel.permissions_for(guild.me)
+        can_send = permissions.send_messages_in_threads if isinstance(channel, discord.Thread) else permissions.send_messages
+        if not (permissions.view_channel and permissions.read_message_history and can_send):
+            print(
+                f"ボットのチャンネル {channel.id} への返信に必要な権限がありません。"
+                "『チャンネルを見る』『メッセージを送信』『メッセージ履歴を読む』を確認してください。",
+                flush=True,
+            )
+            return
+
         print("Discord に接続しました。設定したチャンネルの新規投稿に返信します。", flush=True)
 
     async def on_message(self, message: discord.Message) -> None:

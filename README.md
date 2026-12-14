@@ -41,6 +41,8 @@ test -e .env || (umask 077 && cp .env.example .env)
 3. **Installation** で **Guild Install** の `bot` と `applications.commands` を有効にして、対象サーバーへアプリをインストールします。**Interactions Endpoint URL** は空欄にします。返信先のチャンネルでは、ボットに **チャンネルを見る**、**メッセージを送信**、**メッセージ履歴を読む**、**ファイルを添付** の権限を付けます。 [Discord のセットアップガイド](https://docs.discord.com/developers/quick-start/getting-started) [返信の権限](https://docs.discord.com/developers/resources/message#create-message)
 4. Discord の **ユーザー設定 → 詳細設定 → 開発者モード** をオンにします。右クリックでコピーしたサーバーと返信先チャンネルの ID を、それぞれ `DISCORD_GUILD_ID` と `DISCORD_CHANNEL_ID` に設定します。通常の投稿への返信は、指定チャンネルに書き込める全員が使えます。
 
+起動時に Discord の `50001 Missing Access` が出る場合は、`DISCORD_GUILD_ID` が招待先のサーバー ID か確認します。Developer Portal で `DISCORD_TOKEN` を発行したアプリの **Installation** を開き、招待リンクからそのサーバーにボットを追加します。 `/muse` の登録が拒否されても、通常投稿を受け取るための接続を続け、サーバーやチャンネルが見えない場合は起動画面に表示します。 [Discord のエラーコード](https://docs.discord.com/developers/topics/opcodes-and-status-codes#json-json-error-codes) [サーバーへの追加方法](https://docs.discord.com/developers/quick-start/getting-started#install-to-server)
+
 ### Muse
 
 ```sh
