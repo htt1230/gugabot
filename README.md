@@ -63,7 +63,7 @@ python musebot.py login
 
 ## 起動
 
-Windows では、セットアップ後に `start-musebot.bat` をダブルクリックするだけで起動できます。プロジェクトの `.venv` を使い、そこに Python がなければ `%USERPROFILE%\.venv` を探します。
+Windows では `start-musebot.bat` をダブルクリックして起動します。プロジェクトの `.venv` を使い、そこに Python がなければ `%USERPROFILE%\.venv` を探します。依存パッケージや Chromium が不足している場合は、起動前にダウンロードしてインストールします。
 
 まず Discord を介さず、Muse への送信と応答の取得を確認します。
 
