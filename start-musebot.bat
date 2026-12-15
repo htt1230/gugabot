@@ -6,7 +6,7 @@ set "VENV_PYTHON=.venv\Scripts\python.exe"
 if not exist "%VENV_PYTHON%" set "VENV_PYTHON=%USERPROFILE%\.venv\Scripts\python.exe"
 if not exist "%VENV_PYTHON%" goto :missing_venv
 
-"%VENV_PYTHON%" -c "from discord import app_commands; from dotenv import load_dotenv; from playwright.async_api import async_playwright" >nul 2>&1
+"%VENV_PYTHON%" -c "from discord import app_commands; from dotenv import load_dotenv; from PIL import AvifImagePlugin, Image; from playwright.async_api import async_playwright" >nul 2>&1
 if errorlevel 1 (
     echo Installing Python dependencies...
     "%VENV_PYTHON%" -m pip install -r requirements.txt

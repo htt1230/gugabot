@@ -41,7 +41,20 @@ test -e .env || (umask 077 && cp .env.example .env)
 3. **Installation** で **Guild Install** の `bot` と `applications.commands` を有効にして、対象サーバーへアプリをインストールします。**Interactions Endpoint URL** は空欄にします。対象チャンネルでは、ボットに **チャンネルを見る**、**メッセージを送信**、**ファイルを添付**、**メッセージ履歴を読む**、**リアクションを追加** の権限を付けます。 [Discord のセットアップガイド](https://docs.discord.com/developers/quick-start/getting-started) [リアクションの権限](https://docs.discord.com/developers/resources/message#create-reaction)
 4. Discord の **ユーザー設定 → 詳細設定 → 開発者モード** をオンにします。右クリックでコピーしたサーバーと返信先チャンネルの ID を、それぞれ `DISCORD_GUILD_ID` と `DISCORD_CHANNEL_ID` に設定します。通常の投稿への返信は、指定チャンネルに書き込める全員が使えます。
 
-起動時に Discord の `50001 Missing Access` が出る場合は、`DISCORD_GUILD_ID` が招待先のサーバー ID か確認します。Developer Portal で `DISCORD_TOKEN` を発行したアプリの **Installation** を開き、招待リンクからそのサーバーにボットを追加します。 `/muse` の登録が拒否されても、通常投稿を受け取るための接続を続け、サーバーやチャンネルが見えない場合は起動画面に表示します。 [Discord のエラーコード](https://docs.discord.com/developers/topics/opcodes-and-status-codes#json-json-error-codes) [サーバーへの追加方法](https://docs.discord.com/developers/quick-start/getting-started#install-to-server)
+起動時に Discord の `50001 Missing Access` が出る場合は、`DISCORD_GUILD_ID` が招待先のサーバー ID か確認します。Developer Portal で `DISCORD_TOKEN` を発行したアプリの **Installation** を開き、招待リンクからそのサーバーにボットを追加します。スラッシュコマンドの登録が拒否されても、通常投稿を受け取るための接続を続け、サーバーやチャンネルが見えない場合は起動画面に表示します。 [Discord のエラーコード](https://docs.discord.com/developers/topics/opcodes-and-status-codes#json-json-error-codes) [サーバーへの追加方法](https://docs.discord.com/developers/quick-start/getting-started#install-to-server)
+
+#### ニックネームの変更
+
+`/nickname name:新しい名前` で自分のサーバーニックネームを変更します。`member` で対象を選ぶと、他のメンバーや MuseBot のニックネームを変更できます。`name` を省略すると対象のニックネームを解除します。変更結果は実行者に表示され、操作はサーバーの監査ログに記録されます。
+
+実行者には、自分を変更する場合は **ニックネームの変更**、他のメンバーを変更する場合は **ニックネームの管理** が必要です。ボットのロールには、メンバーを変更するための **ニックネームの管理** と、ボット自身に付いたニックネームを変更するための **ニックネームの変更** を付けます。権限を持つ実行者とボットのロール順に従って、変更できる相手が決まります。 [Discord の権限](https://docs.discord.com/developers/topics/permissions#permissions-bitwise-permission-flags) [Discord のロール階層](https://support.discord.com/hc/en-us/articles/214836687-Discord-Roles-and-Permissions)
+
+#### カスタム絵文字と投票
+
+指定チャンネルでは通常の文章で依頼できます。たとえば「次のお題、猫か宇宙で投票作って」、画像を添えて「これ絵文字にして」、または「笑ってる白猫の絵文字を作って」です。Muse が依頼の内容を読み取り、情報が足りないときは質問します。同じ投稿者が3分以内に答えると、依頼の続きを処理します。操作には実行者とボットの権限が必要です。
+
+- `/emoji name:gugacat` で `image` に画像を添付するか、`prompt` に「白い猫が笑っている」のような説明を入れます。画像を128×128の静止 PNG にしてサーバーに登録します。実行者とボットの両方に **エクスプレッションの作成** が必要です。 [Discord のカスタム絵文字 API](https://docs.discord.com/developers/resources/emoji#create-guild-emoji)
+- `/poll question:次のお題は？ options:猫|宇宙|ラーメン` で同じチャンネルに投票を出します。選択肢は2〜10件で、`hours` の初期値は24時間です。`multiple` をオンにすると複数回答を許可します。実行者とボットの両方に **投票を送信** が必要です。 [Discord の投票 API](https://docs.discord.com/developers/resources/poll#poll-create-request-object)
 
 ### Muse
 
@@ -79,6 +92,10 @@ python musebot.py run
 指定チャンネルにテキストや画像を投稿すると、ボットが同じチャンネルに応答を投稿します。MuseBot の発言へのリプライでは、返信先の発言も会話の文脈として Muse に渡します。ほかのユーザーへのリプライや、ほかのユーザー・ロール、`@everyone`・`@here` 宛ての投稿はスキップします。
 
 投稿に添付した PNG、JPEG、WebP、GIF、AVIF は、1投稿あたり合計24 MiBまで Muse に添付します。画像だけの投稿にも反応します。「猫のイラストを生成して」「写真送って」のような依頼では、チャット内に生成画像が表示されるまで待って添付します。複数の投稿は順番に処理し、本文と画像は同じ Muse チャットに送られます。
+
+同じ人が同じ文章を20秒以内に3回投稿したり、ひとつの投稿で同じ表現を3回以上繰り返したりすると、ボットがその人に `@メンション お前うるさい` と投稿します。警告は同じ人につき60秒に1回です。
+
+通常の投稿と `/muse` では、投稿者の Discord ユーザー ID と表示名を Muse に渡します。表示名が変わっても、同じ ID の人として会話や好みを覚えるよう Muse に指示します。
 
 Muse が画像を生成できないと返答した場合は、その文章を投稿して次の依頼に進みます。画像も生成不可の返答も時間内に確認できない場合は、画像の待機を打ち切って次の依頼を処理します。
 
